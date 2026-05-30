@@ -1,6 +1,5 @@
-JSON
 {
-  "name": "maqueta-stream",
+  "name": "maqueta",
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
