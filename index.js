@@ -13,16 +13,15 @@ app.get('/', (req, res) => {
 
 // Manejo de conexiones WebSocket
 wss.on('connection', (ws) => {
-    console.log('Cliente conectado');
-
     ws.on('message', (data) => {
-        // Retransmitimos (broadcast) el frame a todos los navegadores conectados
+        // Enviar solo si hay clientes conectados para evitar bucles innecesarios
         wss.clients.forEach((client) => {
-            if (client !== ws && client.readyState === WebSocket.OPEN) {
+            if (client.readyState === WebSocket.OPEN) {
                 client.send(data);
             }
         });
     });
+});
 
     ws.on('close', () => console.log('Cliente desconectado'));
 });
