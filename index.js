@@ -1,49 +1,69 @@
+
 const WebSocket = require('ws');
 
-// Render asigna dinámicamente un puerto mediante la variable de entorno PORT.
-// Si corres el código en local, usará por defecto el puerto 3000.
 const PORT = process.env.PORT || 3000;
 
-// Inicializamos el servidor WebSocket
+// Inicializamos el servidor WebSocket con configuraciones de tolerancia altas
 const wss = new WebSocket.Server({ 
     port: PORT,
-    // verifyClient rompe las restricciones estrictas de origen. 
-    // Esto evita que Render rechace al ESP32-CAM por no ser un navegador web nativo.
+    // Desactivamos restricciones estrictas de origen
     verifyClient: (info, done) => {
         done(true); 
-    }
+    },
+    // OPTIMIZACIÓN: Límites máximos para evitar que Render bote la conexión por acumulación de datos
+    maxPayload: 100 * 1024 * 1024 // Permite mensajes de hasta 100MB (un frame pesa apenas ~15KB)
 });
 
-console.log(`Servidor WebSocket desplegado y escuchando en el puerto ${PORT}`);
+console.log(`Servidor WebSocket desplegado en el plan Starter. Escuchando en puerto ${PORT}`);
+
+// Función interna para mantener vivas las conexiones lentas (Heartbeat)
+function heartbeat() {
+    this.isAlive = true;
+}
 
 wss.on('connection', (ws) => {
-    console.log('--- Nueva conexión establecida en el servidor ---');
+    ws.isAlive = true;
+    // Escucha el "pong" de vuelta del ESP32 o el Visor para saber que siguen ahí
+    ws.on('pong', heartbeat);
 
-    // Escuchamos los mensajes entrantes (datos binarios de la cámara o texto)
+    console.log('--- Nueva conexión establecida en la maqueta ---');
+
     ws.on('message', (data) => {
-        
-        // Reenviamos el mensaje a todos los clientes que tengan la conexión abierta,
-        // EXCEPTO al propio emisor (el ESP32-CAM) para no saturar su buffer de bajada.
+        // Reenviamos de inmediato el frame binario
         wss.clients.forEach((client) => {
-            if (client !== ws && client.readyState === WebSocket.OPEN) {
-                // Envía el frame binario directamente al navegador/visor web
-                client.send(data);
+            // OPTIMIZACIÓN CRÍTICA: Validamos que el buffer de salida del cliente no esté saturado (backpressure)
+            // Si el cliente web está lento procesando, saltamos el frame para no congelar el socket del ESP32
+            if (client !== ws && client.readyState === WebSocket.OPEN && client.bufferedAmount === 0) {
+                client.send(data, { binary: true });
             }
         });
     });
 
-    // Manejo de desconexiones
     ws.on('close', () => {
-        console.log('Un cliente se ha desconectado del servidor.');
+        console.log('Un dispositivo se ha desconectado.');
     });
 
-    // Control de errores del socket para evitar que el proceso de Node.js se caiga
     ws.on('error', (error) => {
-        console.error('Error detectado en un cliente WebSocket:', error.message);
+        console.error('Error en WebSocket del cliente:', error.message);
     });
 });
 
-// Manejo global de errores del servidor para asegurar estabilidad 24/7
+// Monitoreo activo de conexiones colgadas (evita cortes abruptos por parte de Render)
+const interval = setInterval(() => {
+    wss.clients.forEach((ws) => {
+        if (ws.isAlive === false) {
+            console.log("Cerrando conexión inactiva de forma limpia...");
+            return ws.terminate();
+        }
+        ws.isAlive = false;
+        ws.ping(); // Enviamos un ping suave para comprobar el estado de la línea
+    });
+}, 30000); // Cada 30 segundos
+
+wss.on('close', () => {
+    clearInterval(interval);
+});
+
 wss.on('error', (error) => {
-    console.error('Error crítico en el servidor WebSocket:', error.message);
+    console.error('Error crítico en el servidor principal:', error.message);
 });
