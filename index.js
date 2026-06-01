@@ -1,4 +1,3 @@
-
 const WebSocket = require('ws');
 
 const PORT = process.env.PORT || 3000;
@@ -11,7 +10,7 @@ const wss = new WebSocket.Server({
         done(true); 
     },
     // OPTIMIZACIÓN: Límites máximos para evitar que Render bote la conexión por acumulación de datos
-    maxPayload: 100 * 1024 * 1024 // Permite mensajes de hasta 100MB (un frame pesa apenas ~15KB)
+    maxPayload: 100 * 1024 * 1024 // Permite mensajes de hasta 100MB
 });
 
 console.log(`Servidor WebSocket desplegado en el plan Starter. Escuchando en puerto ${PORT}`);
@@ -31,9 +30,10 @@ wss.on('connection', (ws) => {
     ws.on('message', (data) => {
         // Reenviamos de inmediato el frame binario
         wss.clients.forEach((client) => {
-            // OPTIMIZACIÓN CRÍTICA: Validamos que el buffer de salida del cliente no esté saturado (backpressure)
-            // Si el cliente web está lento procesando, saltamos el frame para no congelar el socket del ESP32
-            if (client !== ws && client.readyState === WebSocket.OPEN && client.bufferedAmount === 0) {
+            // CORRECCIÓN CRÍTICA: Flexibilizamos el bufferedAmount.
+            // Exigir exactamente 0 cortaba el flujo por la latencia internacional.
+            // Permitir un búfer menor a 256KB (262144 bytes) da el margen necesario para internet.
+            if (client !== ws && client.readyState === WebSocket.OPEN && client.bufferedAmount < 262144) {
                 client.send(data, { binary: true });
             }
         });
